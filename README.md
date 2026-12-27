@@ -199,7 +199,7 @@ switch between the screen in space and Steady (or off, on glasses without Steady
 
 **Feathered edges**, a slider in Quick Access for Screen in space: fades the screen to black at its edges. All the way
 left is off, as it starts, and further right fades more. The pointer stays visible at the edges. Asked for by Pierre
-Zammit. Checked by tests; not yet tried on a Deck.
+Zammit, who tried it on a Deck in 0.7.31. It has been gentler since 0.7.32, which is not yet tried on a Deck.
 
 **Stick clicks**, in every game with no Steam Input setup (on the Deck's own controller): **hold L3** for a second to
 recentre, **hold R3** to switch the view, and **click L3 three times** to calibrate; the calibration starts 5 seconds

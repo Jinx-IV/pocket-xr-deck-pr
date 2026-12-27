@@ -1,5 +1,17 @@
 # Changes
 
+## 0.7.32 (27 Dec 2026)
+
+- **Gentler Feathered edges.** 100% is now as strong as 10% was, and the steps below it are finer. A setting you saved
+  keeps its number, so it looks much softer until you turn it up. Suggested by Pierre Zammit, who tried 0.7.31 on a Steam
+  Deck.
+- **Mouse pointer in Nested Desktop.** Pocket XR could leave the desktop's own pointer blank, then hide its own pointer
+  too, so the mouse only showed when you shook it. This should no longer happen. Restart the Deck once after this
+  update. Reported by Pierre Zammit.
+
+Checked by tests, and the pointer also with KDE's window manager on a virtual screen. Not yet tried on a Steam Deck
+or with glasses.
+
 ## 0.7.31 (26 Dec 2026)
 
 - **Feathered edges.** A new slider in Quick Access, for Screen in space, fades the screen to black at its edges. All the
