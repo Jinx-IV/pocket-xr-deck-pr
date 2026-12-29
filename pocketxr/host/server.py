@@ -469,6 +469,10 @@ class Screen:
             if s.sink:
                 s.sink.close()
             s.video = s.audio = s.control = s.sink = None
+        inputs_obj = getattr(self.host, "inputs", None)
+        release_port = getattr(inputs_obj, "release_touches", None)
+        if release_port is not None:
+            release_port(self.http_port)
         threading.Thread(target=self.host.layout.refresh, kwargs={"place": True}, daemon=True).start()
 
     # ---- RTSP (Sunshine's rtsp.cpp) ----
@@ -501,6 +505,17 @@ class Screen:
         finally:
             conn.close()
 
+    def _rtsp_describe(self):
+        # Advertise LI_FF_PEN_TOUCH_EVENTS (0x01) only when this screen's uinput multi-touch digitizer is ready.
+        inputs_obj = getattr(self.host, "inputs", None)
+        has_touch_for = getattr(inputs_obj, "has_touch_for", None)
+        has_touch = has_touch_for(self.http_port) if has_touch_for is not None else getattr(inputs_obj, "has_touch", False)
+        ff = 1 if has_touch else 0
+        return (("sprop-parameter-sets=AAAAAU\n" if "hevc" in self.host.codecs else "") +
+                ("a=rtpmap:98 AV1/90000\n" if "av1" in self.host.codecs else "") +
+                ("a=x-ss-general.featureFlags:%d\na=x-ss-general.encryptionSupported:5\n"
+                 "a=x-ss-general.encryptionRequested:1\n" % ff))
+
     def rtsp(self, verb, target, body):
         with self.lock:
             s = self.session
@@ -510,11 +525,7 @@ class Screen:
         if verb == "DESCRIBE":
             # HEVC offered when this Deck encodes it; control encryption V2 and sound encryption (1 | 4), no video
             # encryption, as Sunshine. (The Deck's chip has no AV1 encoder.)
-            sdp = ("sprop-parameter-sets=AAAAAU\n" if "hevc" in self.host.codecs else "") + \
-                  ("a=rtpmap:98 AV1/90000\n" if "av1" in self.host.codecs else "") + \
-                  "a=x-ss-general.featureFlags:0\na=x-ss-general.encryptionSupported:5\n" \
-                  "a=x-ss-general.encryptionRequested:1\n"
-            return [], sdp, 200
+            return [], self._rtsp_describe(), 200
         if s is None:
             return [], "", 404
         if verb == "SETUP":
@@ -568,8 +579,15 @@ class Screen:
             s.started = time.time()
             h = self.host
             try:
+                def _on_input(payload):
+                    if s.stopped:
+                        return
+                    if not s.own and s.area is None:
+                        return
+                    h.inputs.handle(payload, s.area or h.layout.desktop(), screen_port=self.http_port)
+
                 s.control = control.Control(s.ports.get("control", self.control_port), s.key, self.log,
-                                            on_input=lambda payload: h.inputs.handle(payload, s.area or h.layout.desktop()),
+                                            on_input=_on_input,
                                             on_idr=lambda: s.video and s.video.idr(),
                                             on_gone=lambda: self._gone(s))
             except OSError as e:
@@ -593,15 +611,33 @@ class Screen:
                                   on_end=lambda code: self._video_ended(s, code))
         return True
 
+    def _is_live_session(self, s):
+        with self.lock:
+            cur = self.session
+        return not s.stopped and (cur is None or cur is s)
+
     def _placed(self, s, name):
+        if not self._is_live_session(s):
+            return
         desktop.close_display_switch(self.log)
         layout = self.host.layout
         # The computer's own screen keeps its scale and its place; only a new PC screen is scaled and placed.
         if not s.own:
             self._scale(s, name)
         layout.refresh(place=not s.own)
+        if not self._is_live_session(s):
+            return
         s.output = name
         s.area = layout.area(name)
+        inputs_obj = getattr(self.host, "inputs", None)
+        bind_touch = getattr(inputs_obj, "bind_touch_output", None)
+        if bind_touch is not None:
+            bind_touch(self.http_port, name)
+        if not self._is_live_session(s):
+            release_port = getattr(inputs_obj, "release_touches", None)
+            if release_port is not None:
+                release_port(self.http_port)
+            return
         self.log("host: %s is %s at %s, %.2f s after PLAY" % (self.name, name, s.area, time.time() - s.started))
         if s.area:
             self.host.inputs.centre(s.area)
@@ -643,7 +679,7 @@ class Host:
         self.tls = ossl.TlsServerContext(identity.cert_path, identity.key_path)
         self.pins = PinBox(pin_file or os.path.join(identity.folder, "pin.txt"))
         self.layout = desktop.Layout(log)
-        self.inputs = Inputs(log, desktop=self.layout.desktop)
+        self.inputs = Inputs(log, desktop=self.layout.desktop, screen_ports=ports)
         self.screens = [Screen(self, i, p) for i, p in enumerate(ports)]
         self.busy = set()  # base ports another program held: not tried again
         self.change = threading.Lock()
@@ -700,6 +736,10 @@ class Host:
                 changed = True
             if changed:
                 self.screens = sorted(keep, key=lambda s: s.http_port)
+                ensure_touch = getattr(getattr(self, "inputs", None), "ensure_touch_port", None)
+                if ensure_touch is not None:
+                    for sc in self.screens:
+                        ensure_touch(sc.http_port)
                 self.log("host: %s now on %s (%d PC screens asked for)" % (
                     self.name, ", ".join(str(p) for p in self.ports), len(want)))
             return changed
